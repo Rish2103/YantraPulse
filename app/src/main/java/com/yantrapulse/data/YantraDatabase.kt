@@ -13,6 +13,7 @@ import androidx.room.RoomDatabase
 import com.yantrapulse.dsp.BaselineProfile
 import com.yantrapulse.dsp.MachineCategory
 import com.yantrapulse.dsp.ScanDiagnosis
+import com.yantrapulse.reasoning.DiagnosticReport
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -50,7 +51,8 @@ data class ScanRecordEntity(
     val imuRms: Float,
     val diagnosisJson: String,
     val summaryEn: String,
-    val summaryHi: String
+    val summaryHi: String,
+    val reportJson: String = ""
 )
 
 @Dao
@@ -97,7 +99,7 @@ interface YantraDao {
 
 @Database(
     entities = [ApplianceEntity::class, BaselineProfileEntity::class, ScanRecordEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class YantraDatabase : RoomDatabase() {
@@ -113,7 +115,8 @@ abstract class YantraDatabase : RoomDatabase() {
                     context.applicationContext,
                     YantraDatabase::class.java,
                     "yantrapulse.db"
-                ).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration()
+                    .build().also { INSTANCE = it }
             }
         }
     }
@@ -184,7 +187,8 @@ class YantraRepository(private val dao: YantraDao) {
         diagnosis: ScanDiagnosis,
         imuRms: Float,
         summaryEn: String,
-        summaryHi: String
+        summaryHi: String,
+        report: DiagnosticReport? = null
     ): Long {
         val now = System.currentTimeMillis()
         val id = dao.insertScan(
@@ -200,17 +204,21 @@ class YantraRepository(private val dao: YantraDao) {
                 imuRms = imuRms,
                 diagnosisJson = json.encodeToString(diagnosis),
                 summaryEn = summaryEn,
-                summaryHi = summaryHi
+                summaryHi = summaryHi,
+                reportJson = report?.let { json.encodeToString(it) } ?: ""
             )
         )
         dao.updateApplianceHealth(applianceId, diagnosis.healthScore, now)
         return id
     }
 
-    suspend fun loadScanDiagnosis(scanId: Long): Pair<ScanRecordEntity, ScanDiagnosis>? {
+    suspend fun loadScanDiagnosis(scanId: Long): Triple<ScanRecordEntity, ScanDiagnosis, DiagnosticReport?>? {
         val rec = dao.getScan(scanId) ?: return null
         val diag = runCatching { json.decodeFromString<ScanDiagnosis>(rec.diagnosisJson) }.getOrNull()
             ?: return null
-        return rec to diag
+        val report = rec.reportJson.takeIf { it.isNotBlank() }?.let {
+            runCatching { json.decodeFromString<DiagnosticReport>(it) }.getOrNull()
+        }
+        return Triple(rec, diag, report)
     }
 }

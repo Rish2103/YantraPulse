@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -34,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yantrapulse.data.ScanRecordEntity
+import com.yantrapulse.ui.components.MetallicCard
+import com.yantrapulse.ui.components.tactileClick
 import com.yantrapulse.ui.theme.AmberWarn
 import com.yantrapulse.ui.theme.BorderSubtle
 import com.yantrapulse.ui.theme.CrimsonAlert
@@ -94,10 +97,13 @@ fun HistoryDriftScreen(
                 val chronological = scans.reversed()
                 Canvas(modifier = Modifier.fillMaxWidth().height(100.dp)) {
                     val path = Path()
+                    val fillPath = Path()
+                    fillPath.moveTo(0f, size.height)
                     chronological.forEachIndexed { idx, rec ->
                         val x = (idx.toFloat() / (chronological.size - 1)) * size.width
                         val y = size.height - (rec.healthScore / 100f) * (size.height * 0.88f) - size.height * 0.06f
                         if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        fillPath.lineTo(x, y)
                         val ptColor = when {
                             rec.healthScore >= 80 -> EmeraldHealthy
                             rec.healthScore >= 60 -> AmberWarn
@@ -105,6 +111,12 @@ fun HistoryDriftScreen(
                         }
                         drawCircle(ptColor, radius = 6f, center = Offset(x, y))
                     }
+                    fillPath.lineTo(size.width, size.height)
+                    fillPath.close()
+                    drawPath(
+                        fillPath,
+                        Brush.verticalGradient(listOf(CyanTrace.copy(alpha = 0.25f), Color.Transparent))
+                    )
                     drawPath(path, CyanTrace, style = Stroke(width = 3f, cap = StrokeCap.Round))
                 }
             }
@@ -121,31 +133,35 @@ fun HistoryDriftScreen(
                     else -> CrimsonAlert
                 }
                 val ts = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(rec.scannedAtMs))
-                Row(
+                MetallicCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(PanelSurface, RoundedCornerShape(14.dp))
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-                        .clickable { onOpenScan(rec.id) }
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .tactileClick { onOpenScan(rec.id) },
+                    cornerRadius = 16.dp
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(rec.applianceName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(rec.applianceName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${rec.primaryFaultName.replace("_", " ")} • ${rec.measuredRpm.toInt()} RPM",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            Text(ts, color = TextSecondary, fontSize = 10.sp)
+                        }
                         Text(
-                            "${rec.primaryFaultName.replace("_", " ")} • ${rec.measuredRpm.toInt()} RPM",
-                            color = TextSecondary,
-                            fontSize = 11.sp
+                            text = "${rec.healthScore}/100",
+                            color = color,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold
                         )
-                        Text(ts, color = TextSecondary, fontSize = 10.sp)
                     }
-                    Text(
-                        text = "${rec.healthScore}/100",
-                        color = color,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
                 }
             }
         }

@@ -31,14 +31,17 @@ object PhysicsFaultScorer {
         val rms = frame.imuMetrics.rms
         val gyro = frame.gyroWobbleRms
 
-        // 1. Physics Fault Scores [0..1]
-        val unbalanceScore = computeUnbalancePhysics(rms, gyro, h1, h2, h3, frame.coherenceScore)
-        val loosenessScore = computeLoosenessPhysics(rms, h05, h1, h2, h3, gyro)
-        val bearingScore = computeBearingPhysics(kurtosis, crest, frame.highFreqAcousticRatio)
+        val profile = category.physicsProfile
+
+        // 1. Physics Fault Scores [0..1] calibrated per MachineCategory
+        val unbalanceScore = computeUnbalancePhysics(rms, gyro, h1, h2, h3, frame.coherenceScore, profile)
+        val loosenessScore = computeLoosenessPhysics(rms, h05, h1, h2, h3, gyro, profile)
+        val bearingScore = computeBearingPhysics(kurtosis, crest, frame.highFreqAcousticRatio, profile)
         val frictionScore = computeFrictionPhysics(
             frame.highFreqAcousticRatio,
             frame.spectralCentroidHz,
-            frame.audioMetrics.rms
+            frame.audioMetrics.rms,
+            profile
         )
 
         var physicsRisk = maxOf(unbalanceScore, loosenessScore, bearingScore, frictionScore)
@@ -93,14 +96,18 @@ object PhysicsFaultScorer {
         }
 
         // 4. Unified Risk & Health Score
-        // Gate zero-shot ML anomaly by physical vibration energy so out-of-distribution room audio
+        // Gate zero-shot ML anomaly by physical vibration energy so out-of-distribution room/refrigerant audio
         // cannot trigger false faults when contact IMU physics are calm.
         val rawMlRisk = liteRtAnomalyScore.coerceIn(0f, 1f)
-        val effectiveMlRisk = if (physicsRisk < 0.22f) rawMlRisk * 0.25f else rawMlRisk
+        val effectiveMlRisk = when {
+            physicsRisk < 0.28f && baselineDriftRisk < 0.20f -> rawMlRisk * 0.15f
+            physicsRisk < 0.40f && baselineDriftRisk < 0.25f -> rawMlRisk * 0.35f
+            else -> rawMlRisk
+        }
         val combinedRisk = if (baseline != null) {
             0.45f * baselineDriftRisk + 0.35f * physicsRisk + 0.20f * effectiveMlRisk
         } else {
-            0.65f * physicsRisk + 0.35f * effectiveMlRisk
+            0.75f * physicsRisk + 0.25f * effectiveMlRisk
         }.coerceIn(0f, 1f)
 
         val healthScore = ((1f - combinedRisk) * 100f).toInt().coerceIn(0, 100)
@@ -179,13 +186,14 @@ object PhysicsFaultScorer {
         h1: Float,
         h2: Float,
         h3: Float,
-        coherence: Float
+        coherence: Float,
+        profile: MachinePhysicsProfile
     ): Float {
-        // Gate 1x harmonic ratio by actual vibration magnitude (ISO 10816 energy floor)
-        val energyGate = ((rms - 0.08f) / 0.24f).coerceIn(0f, 1f)
+        // Gate 1x harmonic ratio by actual vibration magnitude above machine's normal floor
+        val energyGate = ((rms - profile.rmsFloor * 0.7f) / 0.24f).coerceIn(0f, 1f)
         val h1Dominance = ((h1 / max(h2 + h3, 1e-5f)).coerceIn(0f, 5f) / 3f) * energyGate
-        val energyTerm = ((rms - 0.06f) / 0.80f).coerceIn(0f, 1f)
-        val gyroTerm = ((gyro - 0.06f) / 0.16f).coerceIn(0f, 1f)
+        val energyTerm = ((rms - profile.rmsFloor * 0.5f) / profile.rmsFaultScale).coerceIn(0f, 1f)
+        val gyroTerm = ((gyro - profile.gyroNormalMax) / 0.16f).coerceIn(0f, 1f)
         val cohWeight = 0.55f + 0.45f * coherence
         return ((0.45f * energyTerm + 0.30f * gyroTerm + 0.25f * min(1f, h1Dominance)) * cohWeight)
             .coerceIn(0f, 1f)
@@ -197,36 +205,39 @@ object PhysicsFaultScorer {
         h1: Float,
         h2: Float,
         h3: Float,
-        gyro: Float
+        gyro: Float,
+        profile: MachinePhysicsProfile
     ): Float {
-        val energyGate = ((rms - 0.08f) / 0.24f).coerceIn(0f, 1f)
+        val energyGate = ((rms - profile.rmsFloor * 0.7f) / 0.24f).coerceIn(0f, 1f)
         val harmonicRatio = (((h2 + h3 + h05) / max(h1, 1e-5f)).coerceIn(0f, 2.5f) / 1.8f) * energyGate
-        val gyroTerm = ((gyro - 0.06f) / 0.18f).coerceIn(0f, 1f)
+        val gyroTerm = ((gyro - profile.gyroNormalMax) / 0.18f).coerceIn(0f, 1f)
         return (0.65f * min(1f, harmonicRatio) + 0.35f * gyroTerm).coerceIn(0f, 1f)
     }
 
     private fun computeBearingPhysics(
         kurtosis: Float,
         crest: Float,
-        hfRatio: Float
+        hfRatio: Float,
+        profile: MachinePhysicsProfile
     ): Float {
-        val kurtTerm = ((kurtosis - 3.3f) / 3.0f).coerceIn(0f, 1f)
-        val crestTerm = ((crest - 3.3f) / 3.0f).coerceIn(0f, 1f)
+        val kurtTerm = ((kurtosis - profile.kurtosisNormalMax) / 3.0f).coerceIn(0f, 1f)
+        val crestTerm = ((crest - profile.crestNormalMax) / 3.0f).coerceIn(0f, 1f)
         val impactGate = max(kurtTerm, crestTerm)
-        val hfTerm = (hfRatio / 0.85f).coerceIn(0f, 1f) * impactGate
+        val hfTerm = (max(0f, hfRatio - profile.hfRatioNormalMax * 0.5f) / 0.85f).coerceIn(0f, 1f) * impactGate
         return (0.45f * kurtTerm + 0.35f * crestTerm + 0.20f * hfTerm).coerceIn(0f, 1f)
     }
 
     private fun computeFrictionPhysics(
         hfRatio: Float,
         centroidHz: Float,
-        audioRms: Float
+        audioRms: Float,
+        profile: MachinePhysicsProfile
     ): Float {
-        // Gate high-frequency hiss metrics by acoustic loudness so quiet mic noise floor doesn't false-trigger
-        val loudnessGate = ((audioRms - 0.045f) / 0.08f).coerceIn(0f, 1f)
-        val hfTerm = ((hfRatio - 0.35f) / 0.85f).coerceIn(0f, 1f) * loudnessGate
-        val centTerm = ((centroidHz - 1800f) / 3200f).coerceIn(0f, 1f) * loudnessGate
-        val loudnessTerm = ((audioRms - 0.04f) / 0.22f).coerceIn(0f, 1f)
+        // Gate high-frequency hiss metrics by acoustic loudness & machine-specific normal hiss envelope
+        val loudnessGate = ((audioRms - 0.055f) / 0.09f).coerceIn(0f, 1f)
+        val hfTerm = ((hfRatio - profile.hfRatioNormalMax) / 0.85f).coerceIn(0f, 1f) * loudnessGate
+        val centTerm = ((centroidHz - profile.centroidNormalHz) / 3200f).coerceIn(0f, 1f) * loudnessGate
+        val loudnessTerm = ((audioRms - 0.05f) / 0.24f).coerceIn(0f, 1f)
         return (0.45f * hfTerm + 0.35f * centTerm + 0.20f * loudnessTerm).coerceIn(0f, 1f)
     }
 

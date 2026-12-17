@@ -16,7 +16,6 @@ import com.yantrapulse.dsp.ScanDiagnosis
 import com.yantrapulse.dsp.SpectralFrame
 import com.yantrapulse.dsp.TimeDomainMetrics
 import com.yantrapulse.ml.AnomalyClassifier
-import com.yantrapulse.ml.MelMfccExtractor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -96,7 +95,7 @@ class ScanSessionCoordinator(
             phase = ScanPhase.AMBIENT_CALIBRATING,
             mode = mode,
             progress = 0f,
-            statusBanner = "Measuring room ambient noise floor (1.5s)...",
+            statusBanner = "Listening to room background...",
             activeAudioSource = if (isReplay) preset.shortTag else audioCapture.activeAudioSourceName,
             samplePreset = preset
         )
@@ -110,6 +109,8 @@ class ScanSessionCoordinator(
 
             val validFrames = mutableListOf<SpectralFrame>()
             var lastAudio48kForMl = FloatArray(48000)
+            var wasHandSlipping = false
+            var postSlipSettleUntilMs = 0L
 
             while (isActive) {
                 delay(50L)
@@ -139,16 +140,46 @@ class ScanSessionCoordinator(
                     _state.value = _state.value.copy(
                         phase = ScanPhase.AMBIENT_CALIBRATING,
                         progress = p * 0.15f,
-                        statusBanner = "Calibrating room noise (${"%.0f".format(frame.ambientNoiseDb)} dB)...",
+                        statusBanner = "Listening to room background...",
                         latestFrame = frame
                     )
                     continue
                 }
 
                 if (frame.handSlipDetected) {
+                    if (!wasHandSlipping) {
+                        // Drop up to 2 frames right before the shake was detected
+                        repeat(min(2, validFrames.size)) {
+                            validFrames.removeAt(validFrames.lastIndex)
+                        }
+                    }
+                    wasHandSlipping = true
+                    postSlipSettleUntilMs = now + 500L
                     _state.value = _state.value.copy(
                         phase = ScanPhase.HAND_SLIP_PAUSE,
-                        statusBanner = "Hand slip detected — hold phone steady against housing",
+                        statusBanner = "Hold phone steady against the machine",
+                        latestFrame = frame
+                    )
+                    continue
+                }
+
+                if (wasHandSlipping) {
+                    // Flush stale shake samples from IMU ring buffer once shake stops
+                    if (!isReplay) imuCapture.clear()
+                    wasHandSlipping = false
+                    postSlipSettleUntilMs = now + 500L
+                    _state.value = _state.value.copy(
+                        phase = ScanPhase.HAND_SLIP_PAUSE,
+                        statusBanner = "Steady again — resuming cleanly...",
+                        latestFrame = frame
+                    )
+                    continue
+                }
+
+                if (now < postSlipSettleUntilMs) {
+                    _state.value = _state.value.copy(
+                        phase = ScanPhase.HAND_SLIP_PAUSE,
+                        statusBanner = "Settling sensors...",
                         latestFrame = frame
                     )
                     continue
@@ -169,11 +200,12 @@ class ScanSessionCoordinator(
                 validFrames.add(frame)
                 lastAudio48kForMl = audio48k
                 val scanProgress = (scanElapsedMs.toFloat() / targetScanMs).coerceIn(0f, 1f)
+                val secsLeft = ((targetScanMs - scanElapsedMs).coerceAtLeast(0L) / 1000L) + 1
 
                 _state.value = _state.value.copy(
                     phase = ScanPhase.SCANNING,
                     progress = 0.15f + 0.80f * scanProgress,
-                    statusBanner = "Coupled @ ${frame.imuSampleRateHz.toInt()} Hz | Room Floor: ${"%.0f".format(frame.ambientNoiseDb)} dB",
+                    statusBanner = "Checking vibration & sound (${secsLeft}s left)...",
                     latestFrame = frame,
                     validFramesCollected = validFrames.size
                 )
@@ -191,10 +223,19 @@ class ScanSessionCoordinator(
             _state.value = _state.value.copy(
                 phase = ScanPhase.ANALYZING,
                 progress = 0.96f,
-                statusBanner = "Running LiteRT & Physics Fusion..."
+                statusBanner = "Preparing your report..."
             )
 
             val aggregated = aggregateFrames(validFrames)
+            if (!isReplay && aggregated.imuMetrics.rms < 0.010f && aggregated.audioMetrics.rms < 0.006f) {
+                _state.value = _state.value.copy(
+                    phase = ScanPhase.IDLE,
+                    progress = 0f,
+                    statusBanner = "No machine signal detected",
+                    errorMessage = "Could not feel or hear the ${category.displayName.lowercase()}. Make sure it is running and press your phone firmly against the body."
+                )
+                return@launch
+            }
             if (mode == ScanMode.SAVE_BASELINE) {
                 val baseline = BaselineProfile(
                     applianceId = applianceId,
@@ -255,7 +296,7 @@ class ScanSessionCoordinator(
         isAmbientPhase: Boolean
     ): SpectralFrame {
         val resampled = DspEngine.resampleImuUniform(imuSamples, targetSize = 1024)
-        val imuMetrics = DspEngine.computeTimeMetrics(resampled.dominantSignal)
+        val imuMetrics = DspEngine.computeTimeMetrics(resampled.validDominantSignal())
         val imuWindowed = DspEngine.applyHannWindow(resampled.dominantSignal)
         val imuAmp = DspEngine.realFftAmplitude(imuWindowed)
         val imuDb = DspEngine.amplitudeToDb(imuAmp)
@@ -317,7 +358,7 @@ class ScanSessionCoordinator(
             fundamentalHz = harmonics.fundamentalHz
         )
 
-        val mfccSummary = MelMfccExtractor.extractFrom48k(audio48k).mfccMean
+        val mfccSummary = FloatArray(13)
         val centroid = DspEngine.computeSpectralCentroidHz(audAmpClean, audBinHz)
         val hfRatio = DspEngine.computeHighFreqAcousticRatio(audAmpClean, audBinHz)
 
@@ -344,7 +385,7 @@ class ScanSessionCoordinator(
             harmonics = harmonics,
             coherenceScore = coherence,
             ambientNoiseDb = coherenceGate.getAmbientNoiseDb(),
-            isCoupled = imuMetrics.rms > 0.035f || resampled.gyroWobbleRms > 0.006f,
+            isCoupled = imuMetrics.rms > 0.022f || resampled.gyroWobbleRms > 0.008f,
             handSlipDetected = resampled.handSlipDetected,
             electricalHumDetected = humOnly,
             mfccSummary = mfccSummary
@@ -393,25 +434,32 @@ class ScanSessionCoordinator(
             imuSpectrumDb = avgImuSpec,
             audioSpectrumDb = avgAudSpec,
             imuMetrics = TimeDomainMetrics(
-                rms = steady.map { it.imuMetrics.rms }.average().toFloat(),
-                peakToPeak = steady.map { it.imuMetrics.peakToPeak }.average().toFloat(),
-                crestFactor = steady.map { it.imuMetrics.crestFactor }.average().toFloat(),
-                kurtosis = steady.map { it.imuMetrics.kurtosis }.average().toFloat()
+                rms = medianOf(steady.map { it.imuMetrics.rms }),
+                peakToPeak = medianOf(steady.map { it.imuMetrics.peakToPeak }),
+                crestFactor = medianOf(steady.map { it.imuMetrics.crestFactor }),
+                kurtosis = medianOf(steady.map { it.imuMetrics.kurtosis })
             ),
-            gyroWobbleRms = steady.map { it.gyroWobbleRms }.average().toFloat(),
-            spectralCentroidHz = steady.map { it.spectralCentroidHz }.average().toFloat(),
-            highFreqAcousticRatio = steady.map { it.highFreqAcousticRatio }.average().toFloat(),
-            coherenceScore = steady.map { it.coherenceScore }.average().toFloat(),
+            gyroWobbleRms = medianOf(steady.map { it.gyroWobbleRms }),
+            spectralCentroidHz = medianOf(steady.map { it.spectralCentroidHz }),
+            highFreqAcousticRatio = medianOf(steady.map { it.highFreqAcousticRatio }),
+            coherenceScore = medianOf(steady.map { it.coherenceScore }),
             harmonics = HarmonicProfile(
-                fundamentalHz = steady.map { it.harmonics.fundamentalHz }.sorted()[steady.size / 2],
-                estimatedRpm = steady.map { it.harmonics.estimatedRpm }.sorted()[steady.size / 2],
-                subHarmonicEnergy = steady.map { it.harmonics.subHarmonicEnergy }.average().toFloat(),
-                h1Energy = steady.map { it.harmonics.h1Energy }.average().toFloat(),
-                h2Energy = steady.map { it.harmonics.h2Energy }.average().toFloat(),
-                h3Energy = steady.map { it.harmonics.h3Energy }.average().toFloat(),
-                totalHarmonicDistortion = steady.map { it.harmonics.totalHarmonicDistortion }.average().toFloat()
+                fundamentalHz = medianOf(steady.map { it.harmonics.fundamentalHz }),
+                estimatedRpm = medianOf(steady.map { it.harmonics.estimatedRpm }),
+                subHarmonicEnergy = medianOf(steady.map { it.harmonics.subHarmonicEnergy }),
+                h1Energy = medianOf(steady.map { it.harmonics.h1Energy }),
+                h2Energy = medianOf(steady.map { it.harmonics.h2Energy }),
+                h3Energy = medianOf(steady.map { it.harmonics.h3Energy }),
+                totalHarmonicDistortion = medianOf(steady.map { it.harmonics.totalHarmonicDistortion })
             )
         )
+    }
+
+    private fun medianOf(values: List<Float>): Float {
+        if (values.isEmpty()) return 0f
+        val sorted = values.sorted()
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) * 0.5f
     }
 
     private fun triggerPostScanHaptic() {

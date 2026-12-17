@@ -128,7 +128,20 @@ def synthesize_machine_sample(cls_idx: int, rng: np.random.Generator):
     centroid_norm = rng.uniform(0.12, 0.35)
     coherence = rng.uniform(0.50, 0.88)
 
-    if cls_idx == 1:  # ROTOR_UNBALANCE
+    if cls_idx == 0:  # HEALTHY (covers smooth fans/pumps AND normal compressor/fridge acoustics)
+        if rng.random() < 0.45:
+            # Normal refrigerator / AC compressor hum + mild airflow/capillary hiss
+            f_comp = rng.choice([50.0, 100.0]) if rng.random() < 0.6 else rng.uniform(35.0, 75.0)
+            sig += rng.uniform(0.05, 0.14) * np.sin(2 * np.pi * f_comp * t)
+            hf_mild = np.diff(rng.normal(0.0, 0.04, size=req).astype(np.float32), prepend=0.0)
+            sig += hf_mild * rng.uniform(0.3, 0.7)
+            rms = rng.uniform(0.04, 0.22)
+            p2p = rms * rng.uniform(2.9, 4.2)
+            crest = rng.uniform(2.7, 4.4)
+            kurt_excess = rng.uniform(0.0, 1.6)
+            hf_ratio = rng.uniform(0.20, 0.90)
+            centroid_norm = rng.uniform(0.25, 0.65)
+    elif cls_idx == 1:  # ROTOR_UNBALANCE
         sig += rng.uniform(0.18, 0.38) * np.sin(2 * np.pi * f0 * t)
         sig += 0.06 * np.sin(2 * np.pi * 2 * f0 * t)
         rms = rng.uniform(0.40, 1.10)
@@ -251,10 +264,11 @@ def train_dual_branch_numpy(x_mel, x_phys, y, epochs=45, batch_size=64, lr=0.004
             total_loss -= np.sum(np.log(np.maximum(probs[np.arange(b), yb], 1e-8)))
             correct += int(np.sum(np.argmax(probs, axis=1) == yb))
 
-            # Backward
-            d_logits = probs.copy()
-            d_logits[np.arange(b), yb] -= 1.0
-            d_logits /= b
+            # Backward with 0.08 label smoothing to prevent overconfident OOD predictions
+            smooth = 0.08
+            target_dist = np.full_like(probs, smooth / 5.0)
+            target_dist[np.arange(b), yb] += (1.0 - smooth)
+            d_logits = (probs - target_dist) / b
 
             dw_fc2 = d_logits.T @ a1
             db_fc2 = d_logits.sum(axis=0)

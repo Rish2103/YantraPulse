@@ -3,13 +3,25 @@ package com.yantrapulse.dsp
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class MachinePhysicsProfile(
+    val rmsFloor: Float,
+    val rmsFaultScale: Float,
+    val gyroNormalMax: Float,
+    val kurtosisNormalMax: Float,
+    val crestNormalMax: Float,
+    val hfRatioNormalMax: Float,
+    val centroidNormalHz: Float
+)
+
+@Serializable
 enum class MachineCategory(
     val displayName: String,
     val hindiName: String,
     val minRpmHz: Float,
     val maxRpmHz: Float,
     val placementHintEn: String,
-    val placementHintHi: String
+    val placementHintHi: String,
+    val physicsProfile: MachinePhysicsProfile
 ) {
     FAN(
         displayName = "Fan",
@@ -17,7 +29,16 @@ enum class MachineCategory(
         minRpmHz = 12f,
         maxRpmHz = 55f,
         placementHintEn = "Press phone edge firmly against motor collar or base stand",
-        placementHintHi = "फ़ोन के किनारे को पंखे के बेस स्टैंड या मोटर कॉलर पर मजबूती से लगाएं"
+        placementHintHi = "फ़ोन के किनारे को पंखे के बेस स्टैंड या मोटर कॉलर पर मजबूती से लगाएं",
+        physicsProfile = MachinePhysicsProfile(
+            rmsFloor = 0.12f,
+            rmsFaultScale = 0.75f,
+            gyroNormalMax = 0.06f,
+            kurtosisNormalMax = 3.5f,
+            crestNormalMax = 3.6f,
+            hfRatioNormalMax = 0.40f,
+            centroidNormalHz = 1800f
+        )
     ),
     WATER_PUMP(
         displayName = "Water Pump",
@@ -25,7 +46,16 @@ enum class MachineCategory(
         minRpmHz = 20f,
         maxRpmHz = 60f,
         placementHintEn = "Hold flat against dry outer pump casing near bearing housing",
-        placementHintHi = "मोटर के सूखे बाहरी हिस्से (बेयरिंग हाउसिंग के पास) पर फ़ोन सटाकर रखें"
+        placementHintHi = "मोटर के सूखे बाहरी हिस्से (बेयरिंग हाउसिंग के पास) पर फ़ोन सटाकर रखें",
+        physicsProfile = MachinePhysicsProfile(
+            rmsFloor = 0.18f,
+            rmsFaultScale = 0.85f,
+            gyroNormalMax = 0.07f,
+            kurtosisNormalMax = 3.8f,
+            crestNormalMax = 3.8f,
+            hfRatioNormalMax = 0.50f,
+            centroidNormalHz = 2100f
+        )
     ),
     AIR_CONDITIONER(
         displayName = "AC Unit",
@@ -33,7 +63,16 @@ enum class MachineCategory(
         minRpmHz = 15f,
         maxRpmHz = 90f,
         placementHintEn = "Press gently on lower side frame or outdoor compressor panel",
-        placementHintHi = "एसी के साइड फ्रेम या आउटडोर कंप्रेसर पैनल पर हल्के से दबाकर रखें"
+        placementHintHi = "एसी के साइड फ्रेम या आउटडोर कंप्रेसर पैनल पर हल्के से दबाकर रखें",
+        physicsProfile = MachinePhysicsProfile(
+            rmsFloor = 0.16f,
+            rmsFaultScale = 0.85f,
+            gyroNormalMax = 0.07f,
+            kurtosisNormalMax = 4.2f,
+            crestNormalMax = 4.2f,
+            hfRatioNormalMax = 0.70f,
+            centroidNormalHz = 2400f
+        )
     ),
     WASHING_MACHINE(
         displayName = "Washing Machine",
@@ -41,7 +80,16 @@ enum class MachineCategory(
         minRpmHz = 10f,
         maxRpmHz = 45f,
         placementHintEn = "Hold firmly on upper side metal panel during spin cycle",
-        placementHintHi = "स्पिन साइकिल के दौरान मशीन के ऊपरी साइड पैनल पर फ़ोन रखें"
+        placementHintHi = "स्पिन साइकिल के दौरान मशीन के ऊपरी साइड पैनल पर फ़ोन रखें",
+        physicsProfile = MachinePhysicsProfile(
+            rmsFloor = 0.25f,
+            rmsFaultScale = 1.10f,
+            gyroNormalMax = 0.09f,
+            kurtosisNormalMax = 4.0f,
+            crestNormalMax = 4.0f,
+            hfRatioNormalMax = 0.55f,
+            centroidNormalHz = 2000f
+        )
     ),
     REFRIGERATOR(
         displayName = "Refrigerator",
@@ -49,7 +97,16 @@ enum class MachineCategory(
         minRpmHz = 20f,
         maxRpmHz = 75f,
         placementHintEn = "Press gently against rear lower side panel near compressor",
-        placementHintHi = "फ्रिज के निचले हिस्से में कंप्रेसर के पास साइड पैनल पर लगाएं"
+        placementHintHi = "फ्रिज के निचले हिस्से में कंप्रेसर के पास साइड पैनल पर लगाएं",
+        physicsProfile = MachinePhysicsProfile(
+            rmsFloor = 0.18f,
+            rmsFaultScale = 0.80f,
+            gyroNormalMax = 0.07f,
+            kurtosisNormalMax = 4.8f,
+            crestNormalMax = 4.8f,
+            hfRatioNormalMax = 1.15f,
+            centroidNormalHz = 2800f
+        )
     ),
     TWO_WHEELER(
         displayName = "Two-Wheeler",
@@ -57,7 +114,16 @@ enum class MachineCategory(
         minRpmHz = 18f,
         maxRpmHz = 110f,
         placementHintEn = "Touch firmly on fuel tank mount or handlebar clamp at steady idle",
-        placementHintHi = "बाइक/स्कूटर के फ्यूल टैंक या हैंडलबार माउंट पर आइडल RPM पर सटाकर रखें"
+        placementHintHi = "बाइक/स्कूटर के फ्यूल टैंक या हैंडलबार माउंट पर आइडल RPM पर सटाकर रखें",
+        physicsProfile = MachinePhysicsProfile(
+            rmsFloor = 0.28f,
+            rmsFaultScale = 1.20f,
+            gyroNormalMax = 0.10f,
+            kurtosisNormalMax = 4.5f,
+            crestNormalMax = 4.5f,
+            hfRatioNormalMax = 0.65f,
+            centroidNormalHz = 2200f
+        )
     )
 }
 

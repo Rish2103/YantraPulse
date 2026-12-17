@@ -126,4 +126,36 @@ class OfflineDiagnosticEngineTest {
         assertTrue("Paperclip unbalance (${unbalance.healthScore}) <= 55", unbalance.healthScore <= 55)
         assertEquals(FaultClass.ROTOR_UNBALANCE, unbalance.primaryFault)
     }
+
+    @Test
+    fun `offline engine adapts tone and cost to score tier without technical jargon`() {
+        fun makeDiag(score: Int, fault: FaultClass, urgency: UrgencyLevel) = ScanDiagnosis(
+            healthScore = score,
+            primaryFault = fault,
+            confidence = 0.9f,
+            urgency = urgency,
+            faultProbabilities = mapOf(fault to 0.9f),
+            evidence = PhysicsEvidence(
+                imuSampleRateHz = 400f, ambientNoiseDb = -50f, measuredRpm = 2900f,
+                ratedRpm = null, rpmDriftPct = null, deltaH1Db = null, deltaRmsDb = null,
+                deltaKurtosis = null, kurtosis = 3.2f, crestFactor = 3.1f,
+                spectralCentroidHz = 1800f, coherenceScore = 0.7f, liteRtAnomalyScore = 0.2f,
+                electricalHumOnly = false, usedBaseline = false, evidenceBullets = emptyList()
+            ),
+            currentImuSpectrumDb = List(64) { -60f },
+            baselineImuSpectrumDb = null,
+            currentAudioSpectrumDb = List(64) { -60f }
+        )
+
+        val healthy = OfflineDiagnosticEngine.generate(MachineCategory.REFRIGERATOR, makeDiag(92, FaultClass.HEALTHY, UrgencyLevel.SAFE))
+        val monitor = OfflineDiagnosticEngine.generate(MachineCategory.REFRIGERATOR, makeDiag(68, FaultClass.BEARING_WEAR, UrgencyLevel.MONITOR))
+        val critical = OfflineDiagnosticEngine.generate(MachineCategory.REFRIGERATOR, makeDiag(20, FaultClass.BEARING_WEAR, UrgencyLevel.STOP_IMMEDIATELY))
+
+        assertEquals(0, healthy.fairCostInr.partsMax)
+        assertTrue(monitor.fairCostInr.laborMax > 0)
+        assertTrue(critical.fairCostInr.partsMax > monitor.fairCostInr.partsMax)
+        assertTrue(healthy.summaryEn != monitor.summaryEn && monitor.summaryEn != critical.summaryEn)
+        assertTrue(!critical.summaryEn.contains("Kurtosis", ignoreCase = true))
+        assertTrue(!critical.technicianBriefEn.contains("6201"))
+    }
 }

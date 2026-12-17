@@ -183,5 +183,57 @@ class DspEngineTest {
         val spectrum = DspEngine.realFftAmplitude(DspEngine.applyHannWindow(resampled.dominantSignal))
         val harmonics = DspEngine.trackHarmonics(spectrum, resampled.sampleRateHz / 1024f, 10f, 120f)
         assertEquals(25.0f, harmonics.fundamentalHz, 1.0f)
+
+        val validMetrics = DspEngine.computeTimeMetrics(resampled.validDominantSignal())
+        assertTrue("Valid-slice kurtosis (${validMetrics.kurtosis}) should not be inflated by zero-padding", validMetrics.kurtosis < 2.5f)
+    }
+
+    @Test
+    fun `working refrigerator with hand-held gyro tremor and refrigerant hiss scores healthy`() {
+        val samples = mutableListOf<ImuSample>()
+        var tNs = 0L
+        for (i in 0 until 1100) {
+            val tSec = tNs / 1_000_000_000.0
+            // Normal 50Hz compressor vibration + 2.5Hz hand-holding gyro tremor
+            val ay = (0.14 * sin(2.0 * PI * 50.0 * tSec)).toFloat()
+            val gx = (0.16 * sin(2.0 * PI * 2.5 * tSec)).toFloat()
+            samples += ImuSample(tNs, 0.01f, ay, 9.81f, gx = gx, gy = 0.04f, gz = 0.02f)
+            tNs += 2_500_000L
+        }
+        val resampled = DspEngine.resampleImuUniform(samples, targetSize = 1024)
+        assertTrue("6Hz HPF should strip hand-holding gyro tremor (${resampled.gyroWobbleRms})", resampled.gyroWobbleRms < 0.03f)
+
+        val metrics = DspEngine.computeTimeMetrics(resampled.validDominantSignal())
+        val frame = SpectralFrame(
+            imuSampleRateHz = resampled.sampleRateHz,
+            imuWaveform = FloatArray(128),
+            audioWaveform = FloatArray(128),
+            imuSpectrumDb = FloatArray(513) { -70f },
+            imuBinHz = resampled.sampleRateHz / 1024f,
+            audioSpectrumDb = FloatArray(2049) { -70f },
+            audioBinHz = 48000f / 4096f,
+            imuMetrics = metrics,
+            audioMetrics = TimeDomainMetrics(0.06f, 0.2f, 3.2f, 3.3f),
+            gyroWobbleRms = resampled.gyroWobbleRms,
+            spectralCentroidHz = 2400f,
+            highFreqAcousticRatio = 0.95f,
+            harmonics = HarmonicProfile(50f, 3000f, 0.01f, 0.12f, 0.02f, 0.01f, 0.18f),
+            coherenceScore = 0.72f,
+            ambientNoiseDb = -52f,
+            isCoupled = true,
+            handSlipDetected = false,
+            electricalHumDetected = false,
+            mfccSummary = FloatArray(13)
+        )
+
+        val diag = PhysicsFaultScorer.score(
+            category = MachineCategory.REFRIGERATOR,
+            frame = frame,
+            baseline = null,
+            liteRtAnomalyScore = 0.45f,
+            liteRtClassProbs = mapOf(FaultClass.HEALTHY to 0.55f)
+        )
+        assertTrue("Working fridge score (${diag.healthScore}) should be >= 82", diag.healthScore >= 82)
+        assertEquals(UrgencyLevel.SAFE, diag.urgency)
     }
 }

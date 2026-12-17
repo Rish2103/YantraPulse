@@ -62,6 +62,13 @@ class ImuCaptureManager(context: Context) : SensorEventListener {
 
     fun snapshotLatest(maxCount: Int = 1400): List<ImuSample> = ringBuffer.snapshotLatest(maxCount)
 
+    fun clear() {
+        ringBuffer.clear()
+        lastGx = 0f
+        lastGy = 0f
+        lastGz = 0f
+    }
+
     fun estimateLiveRmsQuick(): Float {
         val recent = ringBuffer.snapshotLatest(120)
         if (recent.size < 10) return 0f

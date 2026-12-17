@@ -46,8 +46,16 @@ object DspEngine {
         val triaxialDynamicMag: FloatArray,
         val gyroWobbleRms: Float,
         val handSlipDetected: Boolean,
-        val sampleRateHz: Float
-    )
+        val sampleRateHz: Float,
+        val validStartIndex: Int = 0
+    ) {
+        fun validDominantSignal(): FloatArray =
+            if (validStartIndex in 1 until dominantSignal.size) {
+                dominantSignal.copyOfRange(validStartIndex, dominantSignal.size)
+            } else {
+                dominantSignal
+            }
+    }
 
     /**
      * Resamples irregular Android SensorManager timestamps onto a uniform grid,
@@ -75,18 +83,22 @@ object DspEngine {
         val ax = FloatArray(targetSize)
         val ay = FloatArray(targetSize)
         val az = FloatArray(targetSize)
+        val gxArr = FloatArray(targetSize)
+        val gyArr = FloatArray(targetSize)
+        val gzArr = FloatArray(targetSize)
         val validMask = BooleanArray(targetSize)
-        var gyroSumSq = 0.0
         var maxGyroBurst = 0f
+        var firstValidIndex = targetSize
 
         var srcIdx = 0
         for (i in 0 until targetSize) {
             val targetT = effectiveStartNs + (i * stepNs).toLong()
             if (targetT < tStart) {
-                // Before capture start: leave zero-padded after DC removal below
+                // Before capture start: leave zero-padded for FFT frequency resolution
                 validMask[i] = false
                 continue
             }
+            if (firstValidIndex == targetSize) firstValidIndex = i
             validMask[i] = true
             while (srcIdx < samples.size - 2 && samples[srcIdx + 1].timestampNs < targetT) {
                 srcIdx++
@@ -103,9 +115,10 @@ object DspEngine {
             val gx = s0.gx + alpha * (s1.gx - s0.gx)
             val gy = s0.gy + alpha * (s1.gy - s0.gy)
             val gz = s0.gz + alpha * (s1.gz - s0.gz)
-            val gMagSq = gx * gx + gy * gy + gz * gz
-            gyroSumSq += gMagSq
-            val gMag = sqrt(gMagSq)
+            gxArr[i] = gx
+            gyArr[i] = gy
+            gzArr[i] = gz
+            val gMag = sqrt(gx * gx + gy * gy + gz * gz)
             if (gMag > maxGyroBurst) maxGyroBurst = gMag
         }
 
@@ -155,7 +168,17 @@ object DspEngine {
         }
         // High-pass filter (>6 Hz) strips slow human hand-tilt gravity drift (9.81 * sin(theta))
         val dom = highPassFilter(rawDom, fs, cutoffHz = 6.0f)
-        val gyroRms = sqrt(gyroSumSq / targetSize).toFloat()
+
+        // Strip low-frequency hand-holding tremor (<6 Hz) from gyroscope before computing wobble RMS
+        val safeStart = firstValidIndex.coerceIn(0, targetSize - 1)
+        val gxHp = highPassFilter(gxArr.copyOfRange(safeStart, targetSize), fs, cutoffHz = 6.0f)
+        val gyHp = highPassFilter(gyArr.copyOfRange(safeStart, targetSize), fs, cutoffHz = 6.0f)
+        val gzHp = highPassFilter(gzArr.copyOfRange(safeStart, targetSize), fs, cutoffHz = 6.0f)
+        var gyroHpSumSq = 0.0
+        for (i in gxHp.indices) {
+            gyroHpSumSq += gxHp[i] * gxHp[i] + gyHp[i] * gyHp[i] + gzHp[i] * gzHp[i]
+        }
+        val gyroRms = sqrt(gyroHpSumSq / max(1, gxHp.size)).toFloat()
         // Hand slip causes sudden macroscopic angular motion (> 2.2 rad/s spike)
         val handSlip = maxGyroBurst > 2.2f
 
@@ -164,7 +187,8 @@ object DspEngine {
             triaxialDynamicMag = triMag,
             gyroWobbleRms = gyroRms,
             handSlipDetected = handSlip,
-            sampleRateHz = fs
+            sampleRateHz = fs,
+            validStartIndex = safeStart
         )
     }
 

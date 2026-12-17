@@ -7,9 +7,18 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,11 +36,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,6 +82,9 @@ import com.yantrapulse.sensors.LiveScanState
 import com.yantrapulse.sensors.ScanMode
 import com.yantrapulse.sensors.ScanPhase
 import com.yantrapulse.ui.components.DualSpectrumCanvas
+import com.yantrapulse.ui.components.MetallicCard
+import com.yantrapulse.ui.components.rememberHapticAction
+import com.yantrapulse.ui.components.tactileClick
 import com.yantrapulse.ui.theme.AmberWarn
 import com.yantrapulse.ui.theme.BorderSubtle
 import com.yantrapulse.ui.theme.CrimsonAlert
@@ -76,6 +94,8 @@ import com.yantrapulse.ui.theme.ObsidianBg
 import com.yantrapulse.ui.theme.PanelSurface
 import com.yantrapulse.ui.theme.TextSecondary
 import java.util.concurrent.Executors
+
+private enum class PanelViewState { MINIMIZED, NORMAL, MAXIMIZED }
 
 @Composable
 fun LiveScanScreen(
@@ -96,6 +116,28 @@ fun LiveScanScreen(
     onDiagnosisReady: () -> Unit
 ) {
     val isScanning = scanState.phase != ScanPhase.IDLE && scanState.phase != ScanPhase.COMPLETE
+    val haptic = rememberHapticAction()
+    val pulseTransition = rememberInfiniteTransition(label = "scanSonar")
+    val sonarScale by pulseTransition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.24f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "sonarScale"
+    )
+    val sonarAlpha by pulseTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "sonarAlpha"
+    )
+    var cameraViewState by remember { mutableStateOf(PanelViewState.NORMAL) }
+    var graphsViewState by remember { mutableStateOf(PanelViewState.NORMAL) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -133,7 +175,7 @@ fun LiveScanScreen(
                 Column {
                     Text(applianceName, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "${category.displayName} • Source: ${scanState.activeAudioSource}",
+                        text = category.displayName,
                         color = CyanTrace,
                         fontSize = 11.sp
                     )
@@ -146,6 +188,8 @@ fun LiveScanScreen(
             category = category,
             hasCameraPermission = hasCameraPermission,
             visionTelemetry = visionTelemetry,
+            viewState = cameraViewState,
+            onChangeViewState = { cameraViewState = it },
             onVisionUpdate = onVisionUpdate
         )
 
@@ -180,83 +224,178 @@ fun LiveScanScreen(
                 FilterChip(
                     selected = scanMode == mode,
                     enabled = !isScanning,
-                    onClick = { onSelectMode(mode) },
+                    onClick = {
+                        haptic(false)
+                        onSelectMode(mode)
+                    },
+                    shape = RoundedCornerShape(50),
                     label = { Text(mode.label, fontSize = 12.sp) }
                 )
             }
         }
 
-        // Hero 60fps Dual-Channel Spectrum + Waveform
-        DualSpectrumCanvas(frame = scanState.latestFrame)
+        // Collapsible / Expandable 60fps Dual-Channel Spectrum + Waveform
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PanelSurface)
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LIVE VIBRATION & SOUND",
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CompactCircleButton(
+                        icon = if (graphsViewState == PanelViewState.MAXIMIZED) Icons.Default.CloseFullscreen else Icons.Default.OpenInFull,
+                        contentDescription = if (graphsViewState == PanelViewState.MAXIMIZED) "Normal Graph Size" else "Maximize Graphs",
+                        tint = CyanTrace,
+                        onClick = {
+                            graphsViewState = if (graphsViewState == PanelViewState.MAXIMIZED) {
+                                PanelViewState.NORMAL
+                            } else {
+                                PanelViewState.MAXIMIZED
+                            }
+                        }
+                    )
+                    CompactCircleButton(
+                        icon = if (graphsViewState == PanelViewState.MINIMIZED) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                        contentDescription = if (graphsViewState == PanelViewState.MINIMIZED) "Show Graphs" else "Minimize Graphs",
+                        tint = Color.White,
+                        onClick = {
+                            graphsViewState = if (graphsViewState == PanelViewState.MINIMIZED) {
+                                PanelViewState.NORMAL
+                            } else {
+                                PanelViewState.MINIMIZED
+                            }
+                        }
+                    )
+                }
+            }
 
-        // Status & Progress Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(PanelSurface, RoundedCornerShape(14.dp))
-                .border(
-                    1.dp,
+            AnimatedVisibility(visible = graphsViewState != PanelViewState.MINIMIZED) {
+                DualSpectrumCanvas(
+                    frame = scanState.latestFrame,
+                    expanded = graphsViewState == PanelViewState.MAXIMIZED
+                )
+            }
+        }
+
+        // Status & Progress Bar (with pulsing sonar ring during active scan)
+        MetallicCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 18.dp,
+            borderBrush = androidx.compose.ui.graphics.Brush.linearGradient(
+                listOf(
                     when (scanState.phase) {
                         ScanPhase.HAND_SLIP_PAUSE -> AmberWarn
                         ScanPhase.SCANNING -> EmeraldHealthy
                         ScanPhase.COMPLETE -> CyanTrace
                         else -> BorderSubtle
-                    },
-                    RoundedCornerShape(14.dp)
+                    }.copy(alpha = 0.6f),
+                    Color.White.copy(alpha = 0.05f)
                 )
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            )
         ) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(46.dp)) {
-                    CircularProgressIndicator(
-                        progress = { scanState.progress },
-                        color = if (scanState.phase == ScanPhase.HAND_SLIP_PAUSE) AmberWarn else CyanTrace,
-                        trackColor = BorderSubtle,
-                        strokeWidth = 4.dp,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Text(
-                        text = "${(scanState.progress * 100).toInt()}%",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(52.dp)) {
+                        if (isScanning) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .graphicsLayer {
+                                        scaleX = sonarScale
+                                        scaleY = sonarScale
+                                    }
+                                    .border(
+                                        2.dp,
+                                        (if (scanState.phase == ScanPhase.HAND_SLIP_PAUSE) AmberWarn else CyanTrace)
+                                            .copy(alpha = sonarAlpha),
+                                        CircleShape
+                                    )
+                            )
+                        }
+                        CircularProgressIndicator(
+                            progress = { scanState.progress },
+                            color = if (scanState.phase == ScanPhase.HAND_SLIP_PAUSE) AmberWarn else CyanTrace,
+                            trackColor = BorderSubtle,
+                            strokeWidth = 4.dp,
+                            modifier = Modifier.size(46.dp)
+                        )
+                        Text(
+                            text = "${(scanState.progress * 100).toInt()}%",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Column {
+                        val phaseLabel = when (scanState.phase) {
+                            ScanPhase.IDLE -> "Ready"
+                            ScanPhase.AMBIENT_CALIBRATING -> "Calibrating"
+                            ScanPhase.WAITING_FOR_CONTACT -> "Place Phone"
+                            ScanPhase.SCANNING -> "Scanning"
+                            ScanPhase.HAND_SLIP_PAUSE -> "Hold Steady"
+                            ScanPhase.ANALYZING -> "Analyzing"
+                            ScanPhase.COMPLETE -> "Done"
+                        }
+                        Text(
+                            text = phaseLabel,
+                            color = CyanTrace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = scanState.errorMessage ?: scanState.statusBanner,
+                            color = if (scanState.errorMessage != null) AmberWarn else Color.White,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
-                Column {
-                    Text(
-                        text = scanState.phase.name.replace("_", " "),
-                        color = CyanTrace,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = scanState.statusBanner,
-                        color = Color.White,
-                        fontSize = 12.sp
-                    )
-                }
-            }
 
-            Button(
-                onClick = { if (isScanning) onStopScan() else onStartScan() },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isScanning) CrimsonAlert else EmeraldHealthy,
-                    contentColor = ObsidianBg
-                ),
-                shape = CircleShape
-            ) {
-                Icon(
-                    imageVector = if (isScanning) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = if (isScanning) "Stop" else "Start"
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(if (isScanning) "Stop" else "Start", fontWeight = FontWeight.Bold)
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (isScanning) CrimsonAlert else EmeraldHealthy)
+                        .tactileClick(strongHaptic = true) {
+                            if (isScanning) onStopScan() else onStartScan()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (isScanning) Icons.Default.Stop else Icons.Default.PlayArrow,
+                            contentDescription = if (isScanning) "Stop" else "Start",
+                            tint = ObsidianBg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isScanning) "Stop" else "Start",
+                            color = ObsidianBg,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
             }
         }
 
@@ -297,6 +436,8 @@ private fun CameraArStrip(
     category: MachineCategory,
     hasCameraPermission: Boolean,
     visionTelemetry: VisionTelemetry,
+    viewState: PanelViewState,
+    onChangeViewState: (PanelViewState) -> Unit,
     onVisionUpdate: (VisionTelemetry) -> Unit
 ) {
     val context = LocalContext.current
@@ -314,13 +455,57 @@ private fun CameraArStrip(
         }
     }
 
+    if (viewState == PanelViewState.MINIMIZED) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(PanelSurface)
+                .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
+                .clickable { onChangeViewState(PanelViewState.NORMAL) }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.Videocam, contentDescription = null, tint = CyanTrace, modifier = Modifier.size(18.dp))
+                Text(
+                    text = visionTelemetry.detectedModelText ?: "AR Camera & OCR (Minimized)",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CompactCircleButton(
+                    icon = Icons.Default.OpenInFull,
+                    contentDescription = "Maximize Camera",
+                    tint = CyanTrace,
+                    onClick = { onChangeViewState(PanelViewState.MAXIMIZED) }
+                )
+                CompactCircleButton(
+                    icon = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Expand Camera",
+                    tint = Color.White,
+                    onClick = { onChangeViewState(PanelViewState.NORMAL) }
+                )
+            }
+        }
+        return
+    }
+
+    val targetHeight by animateDpAsState(
+        targetValue = if (viewState == PanelViewState.MAXIMIZED) 280.dp else 148.dp,
+        label = "cameraHeight"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(132.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .height(targetHeight)
+            .clip(RoundedCornerShape(16.dp))
             .background(PanelSurface)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
+            .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
     ) {
         if (hasCameraPermission) {
             AndroidView(
@@ -374,37 +559,45 @@ private fun CameraArStrip(
             drawLine(CyanTrace, Offset(c.x, c.y - 36f), Offset(c.x, c.y + 36f), strokeWidth = 2f)
         }
 
-        // Top-right Torch & OCR controls
+        // Top-right Torch, OCR & Resize controls (properly spaced, no overlap)
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = { analyzer.forceOcrNextFrame = true },
-                modifier = Modifier
-                    .size(32.dp)
-                    .background(ObsidianBg.copy(alpha = 0.7f), CircleShape)
-            ) {
-                Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Nameplate", tint = CyanTrace, modifier = Modifier.size(18.dp))
-            }
-            IconButton(
+            CompactCircleButton(
+                icon = Icons.Default.QrCodeScanner,
+                contentDescription = "Scan Nameplate",
+                tint = CyanTrace,
+                onClick = { analyzer.forceOcrNextFrame = true }
+            )
+            CompactCircleButton(
+                icon = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                contentDescription = "Flash",
+                tint = if (torchEnabled) AmberWarn else Color.White,
                 onClick = {
                     torchEnabled = !torchEnabled
                     boundCamera?.cameraControl?.enableTorch(torchEnabled)
-                },
-                modifier = Modifier
-                    .size(32.dp)
-                    .background(ObsidianBg.copy(alpha = 0.7f), CircleShape)
-            ) {
-                Icon(
-                    if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                    contentDescription = "Flash",
-                    tint = if (torchEnabled) AmberWarn else Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+                }
+            )
+            CompactCircleButton(
+                icon = if (viewState == PanelViewState.MAXIMIZED) Icons.Default.CloseFullscreen else Icons.Default.OpenInFull,
+                contentDescription = if (viewState == PanelViewState.MAXIMIZED) "Restore Camera" else "Maximize Camera",
+                tint = Color.White,
+                onClick = {
+                    onChangeViewState(
+                        if (viewState == PanelViewState.MAXIMIZED) PanelViewState.NORMAL else PanelViewState.MAXIMIZED
+                    )
+                }
+            )
+            CompactCircleButton(
+                icon = Icons.Default.KeyboardArrowUp,
+                contentDescription = "Minimize Camera",
+                tint = TextSecondary,
+                onClick = { onChangeViewState(PanelViewState.MINIMIZED) }
+            )
         }
 
         // Bottom vision telemetry strip
@@ -430,5 +623,30 @@ private fun CameraArStrip(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun CompactCircleButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(ObsidianBg.copy(alpha = 0.78f))
+            .border(1.dp, BorderSubtle.copy(alpha = 0.8f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(17.dp)
+        )
     }
 }

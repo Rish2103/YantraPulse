@@ -41,8 +41,10 @@ import com.yantrapulse.ui.theme.TextSecondary
 @Composable
 fun DualSpectrumCanvas(
     frame: SpectralFrame?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    expanded: Boolean = false
 ) {
+    val scale = if (expanded) 1.55f else 1f
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -75,7 +77,7 @@ fun DualSpectrumCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .height((34 * scale).dp)
         ) {
             val midY = size.height / 2f
             drawLine(BorderSubtle, Offset(0f, midY), Offset(size.width, midY), strokeWidth = 1f)
@@ -95,7 +97,7 @@ fun DualSpectrumCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(92.dp)
+                .height((92 * scale).dp)
         ) {
             val gridColor = BorderSubtle.copy(alpha = 0.6f)
             for (g in 1..3) {
@@ -177,7 +179,7 @@ fun DualSpectrumCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(30.dp)
+                .height((30 * scale).dp)
         ) {
             val midY = size.height / 2f
             drawLine(BorderSubtle, Offset(0f, midY), Offset(size.width, midY), 1f)
@@ -197,7 +199,7 @@ fun DualSpectrumCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(78.dp)
+                .height((78 * scale).dp)
         ) {
             val spec = frame?.audioSpectrumDb ?: return@Canvas
             val barCount = 56

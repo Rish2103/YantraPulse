@@ -50,7 +50,8 @@ class CameraDiagnosticsAnalyzer(
         val nowMs = System.currentTimeMillis()
         updateLedBlinkDetector(imageProxy, nowMs)
 
-        val shouldRunOcr = forceOcrNextFrame || (nowMs - lastOcrTimeMs > 1200L)
+        // Only run ML Kit OCR when user explicitly taps the Nameplate/QR Scan button
+        val shouldRunOcr = forceOcrNextFrame
         if (shouldRunOcr && !ocrBusy.get()) {
             val mediaImage = imageProxy.image
             if (mediaImage != null) {
@@ -76,16 +77,17 @@ class CameraDiagnosticsAnalyzer(
     }
 
     private fun parseNameplate(rawText: String) {
-        val cleanedLines = rawText.lines().map { it.trim() }.filter { it.length >= 3 }
+        val cleanedLines = rawText.lines().map { it.trim() }.filter { it.length >= 4 }
         val rpmMatcher = rpmPattern.matcher(rawText)
         val parsedRpm = if (rpmMatcher.find()) rpmMatcher.group(1)?.toFloatOrNull() else null
 
         val wattMatcher = wattPattern.matcher(rawText)
         val parsedWatt = if (wattMatcher.find()) wattMatcher.group(1)?.toIntOrNull() else null
 
+        // Prefer alphanumeric model/serial strings (e.g. "BLDC-1400", "CG-400W")
         val modelCandidate = cleanedLines.firstOrNull { line ->
             line.any { it.isLetter() } && line.any { it.isDigit() }
-        } ?: cleanedLines.firstOrNull()
+        }
 
         currentTelemetry = currentTelemetry.copy(
             detectedModelText = modelCandidate ?: currentTelemetry.detectedModelText,

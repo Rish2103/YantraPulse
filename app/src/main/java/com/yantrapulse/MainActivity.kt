@@ -4,15 +4,27 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -24,11 +36,16 @@ import com.yantrapulse.ui.screens.HistoryDriftScreen
 import com.yantrapulse.ui.screens.LiveScanScreen
 import com.yantrapulse.ui.screens.MachineDockScreen
 import com.yantrapulse.ui.screens.VerdictReportScreen
+import com.yantrapulse.ui.theme.ObsidianBg
 import com.yantrapulse.ui.theme.YantraPulseTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         setContent {
             YantraPulseTheme {
                 val vm: YantraViewModel = viewModel()
@@ -44,6 +61,9 @@ class MainActivity : ComponentActivity() {
                 val visionTelemetry by vm.visionTelemetry.collectAsState()
                 val activeVerdict by vm.activeVerdict.collectAsState()
                 val apiKey by vm.customApiKey.collectAsState()
+                val selectedModel by vm.selectedModel.collectAsState()
+                val demoModeEnabled by vm.demoModeEnabled.collectAsState()
+                val aiTestStatus by vm.aiTestStatus.collectAsState()
 
                 var hasAudioPerm by remember {
                     mutableStateOf(
@@ -73,16 +93,38 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                NavHost(navController = navController, startDestination = "dock") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ObsidianBg)
+                        .safeDrawingPadding()
+                ) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = "dock",
+                        enterTransition = {
+                            fadeIn(tween(260)) + slideInHorizontally(tween(280)) { it / 8 }
+                        },
+                        exitTransition = {
+                            fadeOut(tween(200)) + slideOutHorizontally(tween(260)) { -it / 10 }
+                        },
+                        popEnterTransition = {
+                            fadeIn(tween(260)) + slideInHorizontally(tween(280)) { -it / 10 }
+                        },
+                        popExitTransition = {
+                            fadeOut(tween(200)) + slideOutHorizontally(tween(260)) { it / 8 }
+                        }
+                    ) {
                     composable("dock") {
                         LaunchedEffect(Unit) { vm.clearActiveVerdict() }
                         MachineDockScreen(
                             selectedCategory = selectedCategory,
                             appliances = appliances,
                             activePreset = samplePreset,
-                            isOnlineHybrid = vm.isOnlineAndConfigured,
-                            isLiteRtLoaded = vm.isLiteRtLoaded,
+                            demoModeEnabled = demoModeEnabled,
                             apiKey = apiKey,
+                            selectedModel = selectedModel,
+                            aiTestStatus = aiTestStatus,
                             onSelectCategory = vm::selectCategory,
                             onSelectApplianceAndScan = { appEntity, mode ->
                                 vm.selectAppliance(appEntity)
@@ -101,7 +143,13 @@ class MainActivity : ComponentActivity() {
                             },
                             onSelectPreset = vm::setSamplePreset,
                             onOpenHistory = { navController.navigate("history") },
-                            onSaveApiKey = vm::setCustomApiKey,
+                            onSaveSettings = { key, model, demo ->
+                                vm.setCustomApiKey(key)
+                                vm.setSelectedModel(model)
+                                vm.setDemoModeEnabled(demo)
+                            },
+                            onTestAiConnection = vm::testAiConnection,
+                            onClearAiTestStatus = vm::clearAiTestStatus,
                             onAddAppliance = vm::addCustomAppliance
                         )
                     }
@@ -164,4 +212,5 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
 }
