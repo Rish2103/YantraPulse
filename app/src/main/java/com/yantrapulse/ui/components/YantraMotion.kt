@@ -1,13 +1,9 @@
 package com.yantrapulse.ui.components
 
 import android.view.HapticFeedbackConstants
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -16,18 +12,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Air
@@ -35,6 +30,7 @@ import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.LocalLaundryService
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -42,22 +38,33 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.yantrapulse.dsp.MachineCategory
-import com.yantrapulse.ui.theme.CyanTrace
+import com.yantrapulse.ui.theme.AmberWarn
 import com.yantrapulse.ui.theme.EmeraldHealthy
-import com.yantrapulse.ui.theme.IndigoAccent
-import com.yantrapulse.ui.theme.MetallicBorderBrush
-import com.yantrapulse.ui.theme.MetallicCardGradient
-import com.yantrapulse.ui.theme.VioletMl
+import com.yantrapulse.ui.theme.EmeraldTrace
+import com.yantrapulse.ui.theme.StripeBlurple
+import com.yantrapulse.ui.theme.StripeBlurplePressed
+import com.yantrapulse.ui.theme.StripeHairline
+import com.yantrapulse.ui.theme.StripeHairlineStrong
+import com.yantrapulse.ui.theme.StripeInk
+import com.yantrapulse.ui.theme.StripeOnPrimary
+import com.yantrapulse.ui.theme.StripeSurface
+import com.yantrapulse.ui.theme.TelemetryBlue
 
 /**
  * Returns a crisp Android haptic callback for button taps and state confirmations.
@@ -84,13 +91,13 @@ fun rememberHapticAction(): (strong: Boolean) -> Unit {
 }
 
 /**
- * CRED-style spring-bounce press modifier with integrated haptic feedback.
- * Safe inside LazyColumn and scrollable containers.
+ * Instant pointer-down tactile feedback with critically damped spring settle
+ * (DampingRatioNoBouncy) and integrated haptic confirmation.
  */
 fun Modifier.tactileClick(
     enabled: Boolean = true,
     strongHaptic: Boolean = false,
-    pressedScale: Float = 0.96f,
+    pressedScale: Float = 0.98f,
     onClick: () -> Unit
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
@@ -98,7 +105,7 @@ fun Modifier.tactileClick(
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium
         ),
         label = "tactileScale"
@@ -121,69 +128,135 @@ fun Modifier.tactileClick(
 }
 
 /**
- * Dark metallic container with hairline top-lit border, inspired by CRED neo-dark cards.
+ * Stripe-styled architectural surface card: pure white (#FFFFFF) with crisp 1dp #E3E8EE hairline.
  */
 @Composable
-fun MetallicCard(
+fun StripeCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 22.dp,
-    backgroundBrush: Brush = MetallicCardGradient,
-    borderBrush: Brush = MetallicBorderBrush,
+    cornerRadius: Dp = 12.dp,
+    backgroundColor: Color = StripeSurface,
+    borderColor: Color = StripeHairline,
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
             .clip(shape)
-            .background(backgroundBrush, shape)
-            .border(1.dp, borderBrush, shape),
+            .background(backgroundColor, shape)
+            .border(1.dp, borderColor, shape),
         content = content
     )
 }
 
 /**
- * Subtle breathing status dot used in headers and active cards.
+ * Stripe primary CTA pill (#635BFF) with instant press state and spring tactile settle.
  */
 @Composable
-fun BreathingPulseDot(
-    color: Color = EmeraldHealthy,
-    size: Dp = 8.dp
+fun StripePrimaryButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    containerColor: Color = StripeBlurple,
+    pressedColor: Color = StripeBlurplePressed,
+    contentColor: Color = StripeOnPrimary,
+    height: Dp = 44.dp,
+    cornerRadius: Dp = 50.dp,
+    strongHaptic: Boolean = true,
+    content: @Composable RowScope.() -> Unit
 ) {
-    val transition = rememberInfiniteTransition(label = "pulseDot")
-    val alpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1300, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.98f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
         ),
-        label = "dotAlpha"
+        label = "primaryBtnScale"
     )
-    val ringScale by transition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 1.65f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1300, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "dotScale"
+    val bg by animateColorAsState(
+        targetValue = when {
+            !enabled -> containerColor.copy(alpha = 0.45f)
+            isPressed -> pressedColor
+            else -> containerColor
+        },
+        animationSpec = tween(120),
+        label = "primaryBtnBg"
     )
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(size * 2)) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .graphicsLayer {
-                    scaleX = ringScale
-                    scaleY = ringScale
-                }
-                .background(color.copy(alpha = 0.28f * alpha), CircleShape)
-        )
-        Box(
-            modifier = Modifier
-                .size(size)
-                .background(color.copy(alpha = alpha), CircleShape)
-        )
-    }
+    val haptic = rememberHapticAction()
+    val shape = RoundedCornerShape(cornerRadius)
+
+    Row(
+        modifier = modifier
+            .height(height)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(bg, shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled
+            ) {
+                haptic(strongHaptic)
+                onClick()
+            }
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+/**
+ * Stripe secondary outlined button (#FFFFFF surface with 1dp #CBD5E1 stroke).
+ */
+@Composable
+fun StripeSecondaryButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    height: Dp = 44.dp,
+    cornerRadius: Dp = 50.dp,
+    content: @Composable RowScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Row(
+        modifier = modifier
+            .height(height)
+            .clip(shape)
+            .background(StripeSurface, shape)
+            .border(1.dp, StripeHairlineStrong, shape)
+            .tactileClick(enabled = enabled) { onClick() }
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+/**
+ * Quiet semantic status pill with subtle tinted background and crisp label.
+ */
+@Composable
+fun StripeStatusPill(
+    text: String,
+    textColor: Color,
+    backgroundColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = text,
+        color = textColor,
+        fontSize = 11.sp,
+        fontWeight = FontWeight(500),
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(backgroundColor)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    )
 }
 
 fun categoryIcon(category: MachineCategory): ImageVector = when (category) {
@@ -196,40 +269,27 @@ fun categoryIcon(category: MachineCategory): ImageVector = when (category) {
 }
 
 fun categoryAccent(category: MachineCategory): Color = when (category) {
-    MachineCategory.FAN -> CyanTrace
-    MachineCategory.WATER_PUMP -> Color(0xFF38BDF8)
-    MachineCategory.AIR_CONDITIONER -> IndigoAccent
-    MachineCategory.WASHING_MACHINE -> VioletMl
+    MachineCategory.FAN -> StripeBlurple
+    MachineCategory.WATER_PUMP -> TelemetryBlue
+    MachineCategory.AIR_CONDITIONER -> StripeBlurple
+    MachineCategory.WASHING_MACHINE -> StripeInk
     MachineCategory.REFRIGERATOR -> EmeraldHealthy
-    MachineCategory.TWO_WHEELER -> Color(0xFFF59E0B)
+    MachineCategory.TWO_WHEELER -> AmberWarn
 }
 
 /**
- * Vector-crisp YantraPulse "Y" emblem matching the brand logo:
- * dark metallic squircle, bold white geometric Y, pulsing emerald dot, and dual cyan bars.
+ * Vector-crisp YantraPulse "Y" emblem styled in Stripe's palette:
+ * crisp white squircle with 1dp #E3E8EE hairline, Deep Slate Y, Blurple acoustic bars,
+ * and Emerald telemetry dot.
  */
 @Composable
-fun YantraLogoMark(modifier: Modifier = Modifier.size(44.dp)) {
-    val transition = rememberInfiniteTransition(label = "logoDot")
-    val dotAlpha by transition.animateFloat(
-        initialValue = 0.65f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "logoDotAlpha"
-    )
-    val shape = RoundedCornerShape(14.dp)
+fun YantraLogoMark(modifier: Modifier = Modifier.size(36.dp)) {
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF1A2130), Color(0xFF10141E))
-                )
-            )
-            .border(1.dp, MetallicBorderBrush, shape),
+            .background(StripeSurface, shape)
+            .border(1.dp, StripeHairline, shape),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(7.dp)) {
@@ -237,14 +297,14 @@ fun YantraLogoMark(modifier: Modifier = Modifier.size(44.dp)) {
             val h = size.height
             val cx = w * 0.5f
 
-            // Emerald dot above the Y fork
+            // Emerald telemetry dot above the Y fork
             drawCircle(
-                color = EmeraldHealthy.copy(alpha = dotAlpha),
-                radius = w * 0.075f,
+                color = EmeraldTrace,
+                radius = w * 0.08f,
                 center = Offset(cx, h * 0.16f)
             )
 
-            // Bold white Y
+            // Deep Slate Ink geometric Y
             val yPath = Path().apply {
                 moveTo(w * 0.22f, h * 0.27f)
                 lineTo(cx, h * 0.56f)
@@ -254,7 +314,7 @@ fun YantraLogoMark(modifier: Modifier = Modifier.size(44.dp)) {
             }
             drawPath(
                 path = yPath,
-                color = Color.White,
+                color = StripeInk,
                 style = Stroke(
                     width = w * 0.135f,
                     cap = StrokeCap.Round,
@@ -262,16 +322,16 @@ fun YantraLogoMark(modifier: Modifier = Modifier.size(44.dp)) {
                 )
             )
 
-            // Dual cyan acoustic bars flanking the stem
+            // Dual Stripe Blurple acoustic bars flanking the stem
             drawLine(
-                color = CyanTrace,
+                color = StripeBlurple,
                 start = Offset(w * 0.24f, h * 0.66f),
                 end = Offset(w * 0.24f, h * 0.86f),
                 strokeWidth = w * 0.105f,
                 cap = StrokeCap.Round
             )
             drawLine(
-                color = CyanTrace,
+                color = StripeBlurple,
                 start = Offset(w * 0.76f, h * 0.66f),
                 end = Offset(w * 0.76f, h * 0.86f),
                 strokeWidth = w * 0.105f,

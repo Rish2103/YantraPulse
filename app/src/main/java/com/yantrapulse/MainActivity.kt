@@ -3,12 +3,14 @@ package com.yantrapulse
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,15 +38,21 @@ import com.yantrapulse.ui.screens.HistoryDriftScreen
 import com.yantrapulse.ui.screens.LiveScanScreen
 import com.yantrapulse.ui.screens.MachineDockScreen
 import com.yantrapulse.ui.screens.VerdictReportScreen
-import com.yantrapulse.ui.theme.ObsidianBg
+import com.yantrapulse.ui.theme.StripeCanvas
 import com.yantrapulse.ui.theme.YantraPulseTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
         )
         setContent {
             YantraPulseTheme {
@@ -93,26 +101,56 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val reduceMotion = remember {
+                    runCatching {
+                        Settings.Global.getFloat(
+                            contentResolver,
+                            Settings.Global.ANIMATOR_DURATION_SCALE,
+                            1f
+                        ) == 0f
+                    }.getOrDefault(false)
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(ObsidianBg)
+                        .background(StripeCanvas)
                         .safeDrawingPadding()
                 ) {
                     NavHost(
                         navController = navController,
                         startDestination = "dock",
                         enterTransition = {
-                            fadeIn(tween(260)) + slideInHorizontally(tween(280)) { it / 8 }
+                            if (reduceMotion) {
+                                fadeIn(tween(180))
+                            } else {
+                                fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 10 }
+                            }
                         },
                         exitTransition = {
-                            fadeOut(tween(200)) + slideOutHorizontally(tween(260)) { -it / 10 }
+                            if (reduceMotion) {
+                                fadeOut(tween(160))
+                            } else {
+                                fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 10 }
+                            }
                         },
                         popEnterTransition = {
-                            fadeIn(tween(260)) + slideInHorizontally(tween(280)) { -it / 10 }
+                            if (reduceMotion) {
+                                fadeIn(tween(180))
+                            } else {
+                                fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it / 10 }
+                            }
                         },
                         popExitTransition = {
-                            fadeOut(tween(200)) + slideOutHorizontally(tween(260)) { it / 8 }
+                            if (reduceMotion) {
+                                fadeOut(tween(160))
+                            } else {
+                                fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                                    slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 10 }
+                            }
                         }
                     ) {
                     composable("dock") {
